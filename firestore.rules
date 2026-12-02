@@ -1,0 +1,732 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateISO(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidPeriodOrDate(val) {
+      return val is string && val.size() >= 7 && val.size() <= 10 && val.matches('^\\d{4}-\\d{2}(-\\d{2})?$');
+    }
+
+    function isValidTrackingCode(val) {
+      return val is string && val.size() >= 13 && val.size() <= 20 && val.matches('^DAR-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4,5}$');
+    }
+
+    function isValidStudentCode(val) {
+      return val is string && val.size() >= 2 && val.size() <= 20 && (
+        val.matches('^[A-Z]{1,4}([1-9][0-9]{0,2}|1000)$') ||
+        val.matches('^STD-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4,5}$')
+      );
+    }
+
+    function isBootstrappedEmailAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email in ['yara43166@gmail.com', 'am5304551@gmail.com'];
+    }
+
+    function userDocExists(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function getUserDoc(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    function isActiveUserDoc() {
+      return isSignedIn() &&
+        userDocExists(request.auth.uid) &&
+        getUserDoc(request.auth.uid).is_active == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedEmailAdmin() ||
+        (isActiveUserDoc() && getUserDoc(request.auth.uid).role == 'admin');
+    }
+
+    function isActiveStaff() {
+      return isBootstrappedEmailAdmin() ||
+        (isActiveUserDoc() && getUserDoc(request.auth.uid).role in ['admin', 'attendance_staff']);
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidSystemBootstrap(data) {
+      return data.keys().hasAll(['initialized_by', 'initialized_at']) &&
+        data.keys().hasOnly(['initialized_by', 'initialized_at']) &&
+        isValidId(data.initialized_by) &&
+        data.initialized_by == request.auth.uid &&
+        data.initialized_at == request.time;
+    }
+
+    function isValidStudentCodeCounter(data) {
+      return data.keys().hasAll(['last_index', 'last_student_id', 'updated_at']) &&
+        data.keys().hasOnly(['last_index', 'last_student_id', 'updated_at']) &&
+        data.last_index is int &&
+        data.last_index >= 1 &&
+        data.last_index <= 10000000 &&
+        isValidId(data.last_student_id) &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['id', 'full_name', 'username', 'role', 'is_active', 'is_system_primary', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly(['id', 'full_name', 'username', 'role', 'is_active', 'is_system_primary', 'approval_status', 'created_at', 'updated_at']) &&
+        data.id == userId &&
+        data.full_name is string && data.full_name.size() >= 2 && data.full_name.size() <= 100 &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 40 && data.username.matches('^[a-zA-Z0-9._\\-]+$') &&
+        data.role in ['admin', 'attendance_staff'] &&
+        data.is_active is bool &&
+        data.is_system_primary is bool &&
+        (!('approval_status' in data) || data.approval_status in ['approved', 'pending', 'rejected']) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidStudent(data, studentId) {
+      return data.keys().hasAll(['id', 'name', 'subscription_type', 'is_active', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly(['id', 'name', 'subscription_type', 'monthly_start_date', 'monthly_renewal_date', 'monthly_status', 'is_active', 'student_code', 'enrollment_status', 'registration_source', 'created_at', 'updated_at']) &&
+        data.id == studentId &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.subscription_type in ['monthly', 'per_session', 'special_case'] &&
+        (!('monthly_start_date' in data) || data.monthly_start_date == null || isValidDateISO(data.monthly_start_date)) &&
+        (!('monthly_renewal_date' in data) || data.monthly_renewal_date == null || isValidDateISO(data.monthly_renewal_date)) &&
+        (!('monthly_status' in data) || data.monthly_status == null || data.monthly_status in ['paid', 'unpaid', 'expired', 'suspended']) &&
+        data.is_active is bool &&
+        (!('student_code' in data) || data.student_code == null || isValidStudentCode(data.student_code)) &&
+        (!('enrollment_status' in data) || data.enrollment_status in ['pending', 'active']) &&
+        (!('registration_source' in data) || data.registration_source in ['self', 'admin']) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidStudentPortalAccess(data, studentCode) {
+      return data.keys().hasAll(['id', 'student_id', 'student_name', 'name_normalized', 'enrollment_status', 'is_active', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly(['id', 'student_id', 'student_name', 'name_normalized', 'enrollment_status', 'is_active', 'created_at', 'updated_at']) &&
+        data.id == studentCode &&
+        isValidStudentCode(studentCode) &&
+        isValidId(data.student_id) &&
+        data.student_name is string && data.student_name.size() >= 2 && data.student_name.size() <= 100 &&
+        data.name_normalized is string && data.name_normalized.size() >= 2 && data.name_normalized.size() <= 100 &&
+        data.enrollment_status in ['pending', 'active'] &&
+        data.is_active is bool &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidStudentAttendanceSummary(data, studentCode) {
+      return data.keys().hasAll(['id', 'student_id', 'student_name', 'records', 'updated_at']) &&
+        data.keys().hasOnly(['id', 'student_id', 'student_name', 'records', 'updated_at']) &&
+        data.id == studentCode &&
+        isValidStudentCode(studentCode) &&
+        isValidId(data.student_id) &&
+        data.student_name is string && data.student_name.size() >= 2 && data.student_name.size() <= 100 &&
+        data.records is map &&
+        data.records.size() <= 2000 &&
+        (data.records.size() == 0 || data.records.values().hasOnly(['present', 'absent'])) &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidAttendance(data, attendanceId) {
+      return data.keys().hasAll(['id', 'student_id', 'student_name', 'date', 'subscription_type', 'status', 'payment_status', 'recorded_by', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly(['id', 'student_id', 'student_name', 'date', 'subscription_type', 'status', 'payment_status', 'recorded_by', 'created_at', 'updated_at']) &&
+        data.id == attendanceId &&
+        attendanceId == (data.student_id + '_' + data.date) &&
+        isValidId(data.student_id) &&
+        data.student_name is string && data.student_name.size() >= 2 && data.student_name.size() <= 100 &&
+        isValidDateISO(data.date) &&
+        data.subscription_type in ['monthly', 'per_session', 'special_case'] &&
+        data.status in ['present', 'absent', 'not_recorded'] &&
+        data.payment_status in ['paid', 'unpaid', 'not_applicable'] &&
+        isValidId(data.recorded_by) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidAttendanceAutoRun(data, dateId) {
+      return data.keys().hasAll(['id', 'date', 'marked_absent_count', 'total_active_students', 'skipped_existing_count', 'triggered_by', 'timezone', 'processed_at']) &&
+        data.keys().hasOnly(['id', 'date', 'marked_absent_count', 'total_active_students', 'skipped_existing_count', 'triggered_by', 'timezone', 'processed_at']) &&
+        data.id == dateId &&
+        data.date == dateId &&
+        isValidDateISO(dateId) &&
+        data.marked_absent_count is int && data.marked_absent_count >= 0 && data.marked_absent_count <= 100000 &&
+        data.total_active_students is int && data.total_active_students >= 0 && data.total_active_students <= 100000 &&
+        data.skipped_existing_count is int && data.skipped_existing_count >= 0 && data.skipped_existing_count <= 100000 &&
+        isValidId(data.triggered_by) &&
+        data.triggered_by == request.auth.uid &&
+        data.timezone == 'Africa/Cairo' &&
+        data.processed_at == request.time;
+    }
+
+    function isValidPayment(data, paymentId) {
+      return data.keys().hasAll(['id', 'student_id', 'student_name', 'payment_type', 'period_or_session_date', 'paid_at', 'recorded_by', 'note']) &&
+        data.keys().hasOnly(['id', 'student_id', 'student_name', 'payment_type', 'period_or_session_date', 'related_attendance_id', 'paid_at', 'recorded_by', 'note', 'amount']) &&
+        data.id == paymentId &&
+        isValidId(data.student_id) &&
+        data.student_name is string && data.student_name.size() >= 2 && data.student_name.size() <= 100 &&
+        data.payment_type in ['monthly', 'per_session', 'special_case'] &&
+        isValidPeriodOrDate(data.period_or_session_date) &&
+        (!('related_attendance_id' in data) || data.related_attendance_id == null || isValidId(data.related_attendance_id)) &&
+        data.paid_at is timestamp &&
+        isValidId(data.recorded_by) &&
+        data.note is string && data.note.size() <= 300 &&
+        (!('amount' in data) || data.amount == null || (data.amount is number && data.amount >= 0 && data.amount <= 100000));
+    }
+
+    function isValidTreasuryEntry(data, entryId) {
+      return data.keys().hasAll(['id', 'entry_type', 'title', 'amount', 'entry_date', 'note', 'recorded_by', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly(['id', 'entry_type', 'title', 'amount', 'entry_date', 'note', 'recorded_by', 'created_at', 'updated_at']) &&
+        data.id == entryId &&
+        data.entry_type in ['income', 'expense'] &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 150 &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000 &&
+        isValidDateISO(data.entry_date) &&
+        data.note is string && data.note.size() <= 300 &&
+        isValidId(data.recorded_by) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidRecitationRequest(data, requestId) {
+      return data.keys().hasAll(['id', 'student_name', 'request_date', 'student_note', 'status', 'admin_note', 'tracking_code', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly(['id', 'student_name', 'student_id', 'request_date', 'student_note', 'status', 'admin_note', 'tracking_code', 'created_at', 'updated_at']) &&
+        data.id == requestId &&
+        data.student_name is string && data.student_name.size() >= 2 && data.student_name.size() <= 100 &&
+        (!('student_id' in data) || data.student_id == null || isValidId(data.student_id)) &&
+        isValidDateISO(data.request_date) &&
+        data.student_note is string && data.student_note.size() <= 300 &&
+        data.status in ['pending', 'accepted', 'rejected'] &&
+        data.admin_note is string && data.admin_note.size() <= 500 &&
+        isValidTrackingCode(data.tracking_code) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidCompetition(data, competitionId) {
+      return data.keys().hasAll(['id', 'title', 'month', 'description', 'location', 'cover_image', 'note', 'boys_contact', 'girls_contact', 'registration_deadline', 'status', 'levels', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly(['id', 'title', 'month', 'description', 'location', 'cover_image', 'note', 'boys_contact', 'girls_contact', 'registration_deadline', 'status', 'levels', 'created_at', 'updated_at']) &&
+        data.id == competitionId &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 150 &&
+        data.month is string && data.month.size() >= 2 && data.month.size() <= 60 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 1000 &&
+        data.location is string && data.location.size() >= 1 && data.location.size() <= 200 &&
+        data.cover_image is string && data.cover_image.size() <= 600000 &&
+        data.note is string && data.note.size() <= 1000 &&
+        data.boys_contact is string && data.boys_contact.size() <= 300 &&
+        data.girls_contact is string && data.girls_contact.size() <= 300 &&
+        isValidDateISO(data.registration_deadline) &&
+        data.status in ['open', 'closed', 'ended'] &&
+        data.levels is list && data.levels.size() >= 1 && data.levels.size() <= 10 &&
+        data.levels[0] is map &&
+        data.levels[0].keys().hasAll(['id', 'name', 'memorization_scope', 'conditions']) &&
+        data.levels[0].id is string && data.levels[0].id.size() >= 1 && data.levels[0].id.size() <= 128 &&
+        data.levels[0].name is string && data.levels[0].name.size() >= 1 && data.levels[0].name.size() <= 40 &&
+        data.levels[0].memorization_scope is string && data.levels[0].memorization_scope.size() >= 1 && data.levels[0].memorization_scope.size() <= 200 &&
+        data.levels[0].conditions is string && data.levels[0].conditions.size() <= 500 &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidCompetitionRegistration(data, registrationId) {
+      return data.keys().hasAll(['id', 'competition_id', 'competition_title', 'level_id', 'level_name', 'student_name', 'registered_at', 'status', 'admin_note', 'tracking_code', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly(['id', 'competition_id', 'competition_title', 'level_id', 'level_name', 'student_name', 'student_id', 'registered_at', 'status', 'admin_note', 'tracking_code', 'created_at', 'updated_at']) &&
+        data.id == registrationId &&
+        isValidId(data.competition_id) &&
+        data.competition_title is string && data.competition_title.size() >= 2 && data.competition_title.size() <= 150 &&
+        data.level_id is string && data.level_id.size() >= 1 && data.level_id.size() <= 128 &&
+        data.level_name is string && data.level_name.size() >= 1 && data.level_name.size() <= 40 &&
+        data.student_name is string && data.student_name.size() >= 2 && data.student_name.size() <= 100 &&
+        (!('student_id' in data) || data.student_id == null || isValidId(data.student_id)) &&
+        isValidDateISO(data.registered_at) &&
+        data.status in ['pending', 'accepted', 'rejected'] &&
+        data.admin_note is string && data.admin_note.size() <= 500 &&
+        isValidTrackingCode(data.tracking_code) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidCompetitionRegLock(data, lockId) {
+      return data.keys().hasAll(['id', 'competition_id', 'created_at']) &&
+        data.keys().hasOnly(['id', 'competition_id', 'created_at']) &&
+        data.id == lockId &&
+        isValidId(data.competition_id) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidTrackingLookup(data, trackingCode) {
+      return data.keys().hasAll(['id', 'kind', 'request_id', 'type_label', 'detail_label', 'student_name', 'request_date', 'status', 'admin_note', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly(['id', 'kind', 'request_id', 'type_label', 'detail_label', 'student_name', 'request_date', 'status', 'admin_note', 'created_at', 'updated_at']) &&
+        data.id == trackingCode &&
+        isValidTrackingCode(trackingCode) &&
+        data.kind in ['recitation', 'competition'] &&
+        isValidId(data.request_id) &&
+        data.type_label is string && data.type_label.size() >= 2 && data.type_label.size() <= 200 &&
+        data.detail_label is string && data.detail_label.size() <= 200 &&
+        data.student_name is string && data.student_name.size() >= 2 && data.student_name.size() <= 100 &&
+        isValidDateISO(data.request_date) &&
+        data.status in ['pending', 'accepted', 'rejected'] &&
+        data.admin_note is string && data.admin_note.size() <= 500 &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['dar_name', 'whatsapp_number', 'boys_group_url', 'girls_group_url', 'updated_at']) &&
+        data.keys().hasOnly(['dar_name', 'logo_data_url', 'whatsapp_number', 'phone_number_1', 'phone_number_2', 'phone_number_3', 'boys_group_url', 'girls_group_url', 'monthly_fee', 'session_fee', 'special_case_fee', 'updated_at']) &&
+        data.dar_name is string && data.dar_name.size() >= 2 && data.dar_name.size() <= 100 &&
+        (!('logo_data_url' in data) || data.logo_data_url == null || (data.logo_data_url is string && data.logo_data_url.size() <= 600000)) &&
+        data.whatsapp_number is string && data.whatsapp_number.size() >= 8 && data.whatsapp_number.size() <= 30 &&
+        (!('phone_number_1' in data) || (data.phone_number_1 is string && data.phone_number_1.size() <= 30)) &&
+        (!('phone_number_2' in data) || (data.phone_number_2 is string && data.phone_number_2.size() <= 30)) &&
+        (!('phone_number_3' in data) || (data.phone_number_3 is string && data.phone_number_3.size() <= 30)) &&
+        data.boys_group_url is string && data.boys_group_url.size() <= 500 &&
+        data.girls_group_url is string && data.girls_group_url.size() <= 500 &&
+        (!('monthly_fee' in data) || (data.monthly_fee is number && data.monthly_fee >= 0 && data.monthly_fee <= 100000)) &&
+        (!('session_fee' in data) || (data.session_fee is number && data.session_fee >= 0 && data.session_fee <= 100000)) &&
+        (!('special_case_fee' in data) || (data.special_case_fee is number && data.special_case_fee >= 0 && data.special_case_fee <= 100000)) &&
+        data.updated_at is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // System bootstrap lock & monotonic sequential student code counter
+    match /system/{docId} {
+      allow get: if docId in ['bootstrap', 'student_code_counter'];
+      allow list: if false;
+
+      allow create: if (
+        isSignedIn() &&
+        docId == 'bootstrap' &&
+        !exists(/databases/$(database)/documents/system/bootstrap) &&
+        isValidSystemBootstrap(incoming()) &&
+        existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+      ) || (
+        docId == 'student_code_counter' &&
+        !exists(/databases/$(database)/documents/system/student_code_counter) &&
+        isValidStudentCodeCounter(incoming()) &&
+        incoming().updated_at == request.time &&
+        (isActiveStaff() || incoming().last_index == 1) &&
+        existsAfter(/databases/$(database)/documents/students/$(incoming().last_student_id)) &&
+        isValidStudentCode(getAfter(/databases/$(database)/documents/students/$(incoming().last_student_id)).data.student_code) &&
+        getAfter(/databases/$(database)/documents/students/$(incoming().last_student_id)).data.updated_at == request.time
+      );
+
+      allow update: if docId == 'student_code_counter' &&
+        isValidStudentCodeCounter(incoming()) &&
+        incoming().updated_at == request.time &&
+        incoming().last_index >= existing().last_index + 1 &&
+        incoming().last_index <= existing().last_index + 20 &&
+        incoming().last_student_id != existing().last_student_id &&
+        existsAfter(/databases/$(database)/documents/students/$(incoming().last_student_id)) &&
+        isValidStudentCode(getAfter(/databases/$(database)/documents/students/$(incoming().last_student_id)).data.student_code) &&
+        getAfter(/databases/$(database)/documents/students/$(incoming().last_student_id)).data.updated_at == request.time;
+
+      allow delete: if false;
+    }
+
+    // Staff & Admin profiles + self-registered supervisor approval requests (no passwords stored)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (
+        isAdmin() ||
+        (isSignedIn() && request.auth.uid == userId)
+      );
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time &&
+        (
+          isAdmin() ||
+          (
+            userId == request.auth.uid &&
+            incoming().role == 'admin' &&
+            incoming().is_active == true &&
+            incoming().is_system_primary == true &&
+            (!('approval_status' in incoming()) || incoming().approval_status == 'approved') &&
+            !exists(/databases/$(database)/documents/system/bootstrap) &&
+            existsAfter(/databases/$(database)/documents/system/bootstrap)
+          ) ||
+          (
+            userId == request.auth.uid &&
+            incoming().role == 'attendance_staff' &&
+            incoming().is_active == false &&
+            incoming().is_system_primary == false &&
+            incoming().approval_status == 'pending'
+          )
+        );
+
+      allow update: if isAdmin() &&
+        isValidId(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().id == existing().id &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        (!existing().is_system_primary || (incoming().role == 'admin' && incoming().is_active == true && incoming().is_system_primary == true)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['full_name', 'username', 'role', 'is_active', 'approval_status', 'updated_at']);
+
+      allow delete: if isAdmin() &&
+        isValidId(userId) &&
+        !existing().is_system_primary &&
+        userId != request.auth.uid;
+    }
+
+    // Unified Students (created by Staff/Admin or self-registered pending Admin approval)
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && isActiveStaff();
+      allow list: if isActiveStaff();
+
+      allow create: if isValidId(studentId) &&
+        isValidStudent(incoming(), studentId) &&
+        isValidStudentCode(incoming().student_code) &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time &&
+        getAfter(/databases/$(database)/documents/student_portal_access/$(incoming().student_code)).data.student_id == studentId &&
+        (
+          isActiveStaff() ||
+          (
+            incoming().subscription_type == 'per_session' &&
+            incoming().enrollment_status == 'pending' &&
+            incoming().registration_source == 'self' &&
+            incoming().is_active == false &&
+            (!('monthly_start_date' in incoming()) || incoming().monthly_start_date == null) &&
+            (!('monthly_renewal_date' in incoming()) || incoming().monthly_renewal_date == null) &&
+            (!('monthly_status' in incoming()) || incoming().monthly_status == null)
+          )
+        );
+
+      allow update: if isActiveStaff() &&
+        isValidId(studentId) &&
+        isValidStudent(incoming(), studentId) &&
+        incoming().id == existing().id &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        (
+          !('student_code' in existing()) ||
+          existing().student_code == null ||
+          existing().student_code == '' ||
+          incoming().student_code == existing().student_code
+        ) &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subscription_type', 'monthly_start_date', 'monthly_renewal_date', 'monthly_status', 'is_active', 'student_code', 'enrollment_status', 'registration_source', 'updated_at'])
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['monthly_start_date', 'monthly_renewal_date', 'monthly_status', 'student_code', 'updated_at'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(studentId);
+    }
+
+    // Isolated Student Portal Lookup (get by exact random code only; list strictly forbidden)
+    match /student_portal_access/{studentCode} {
+      allow get: if isValidStudentCode(studentCode);
+      allow list: if false;
+
+      allow create: if isValidStudentCode(studentCode) &&
+        isValidStudentPortalAccess(incoming(), studentCode) &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time &&
+        (
+          isActiveStaff() ||
+          (
+            incoming().enrollment_status == 'pending' &&
+            incoming().is_active == false &&
+            existsAfter(/databases/$(database)/documents/students/$(incoming().student_id)) &&
+            getAfter(/databases/$(database)/documents/students/$(incoming().student_id)).data.student_code == studentCode
+          )
+        );
+
+      allow update: if isAdmin() &&
+        isValidStudentCode(studentCode) &&
+        isValidStudentPortalAccess(incoming(), studentCode) &&
+        incoming().id == existing().id &&
+        incoming().student_id == existing().student_id &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['student_name', 'name_normalized', 'enrollment_status', 'is_active', 'updated_at']);
+
+      allow delete: if isAdmin() && isValidStudentCode(studentCode);
+    }
+
+    // Isolated Student Attendance Summary (get by exact student code only; list strictly forbidden)
+    match /student_attendance/{studentCode} {
+      allow get: if isValidStudentCode(studentCode);
+      allow list: if false;
+
+      allow create: if isActiveStaff() &&
+        isValidStudentCode(studentCode) &&
+        isValidStudentAttendanceSummary(incoming(), studentCode) &&
+        incoming().updated_at == request.time &&
+        (
+          exists(/databases/$(database)/documents/students/$(incoming().student_id)) ||
+          existsAfter(/databases/$(database)/documents/students/$(incoming().student_id))
+        );
+
+      allow update: if isActiveStaff() &&
+        isValidStudentCode(studentCode) &&
+        isValidStudentAttendanceSummary(incoming(), studentCode) &&
+        incoming().id == existing().id &&
+        incoming().student_id == existing().student_id &&
+        incoming().updated_at == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['student_name', 'records', 'updated_at']);
+
+      allow delete: if isAdmin() && isValidStudentCode(studentCode);
+    }
+
+    // Attendance
+    match /attendance/{attendanceId} {
+      allow get: if isValidId(attendanceId) && isActiveStaff();
+      allow list: if isActiveStaff();
+
+      allow create: if isActiveStaff() &&
+        isValidId(attendanceId) &&
+        isValidAttendance(incoming(), attendanceId) &&
+        incoming().recorded_by == request.auth.uid &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time &&
+        exists(/databases/$(database)/documents/students/$(incoming().student_id));
+
+      allow update: if isActiveStaff() &&
+        isValidId(attendanceId) &&
+        isValidAttendance(incoming(), attendanceId) &&
+        incoming().id == existing().id &&
+        incoming().student_id == existing().student_id &&
+        incoming().date == existing().date &&
+        incoming().created_at == existing().created_at &&
+        incoming().recorded_by == request.auth.uid &&
+        incoming().updated_at == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['student_name', 'subscription_type', 'status', 'payment_status', 'recorded_by', 'updated_at']);
+
+      allow delete: if isAdmin() && isValidId(attendanceId);
+    }
+
+    // Idempotent Daily End-of-Day Automatic Absence Lock (runs once per Africa/Cairo date)
+    match /attendance_auto_runs/{dateId} {
+      allow get: if isValidDateISO(dateId) && isActiveStaff();
+      allow list: if isActiveStaff();
+
+      allow create: if isActiveStaff() &&
+        isValidDateISO(dateId) &&
+        !exists(/databases/$(database)/documents/attendance_auto_runs/$(dateId)) &&
+        isValidAttendanceAutoRun(incoming(), dateId);
+
+      allow update, delete: if false;
+    }
+
+    // Payments
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isActiveStaff();
+      allow list: if isActiveStaff();
+
+      allow create: if isActiveStaff() &&
+        isValidId(paymentId) &&
+        isValidPayment(incoming(), paymentId) &&
+        incoming().recorded_by == request.auth.uid &&
+        incoming().paid_at == request.time &&
+        exists(/databases/$(database)/documents/students/$(incoming().student_id));
+
+      allow update: if isAdmin() &&
+        isValidId(paymentId) &&
+        isValidPayment(incoming(), paymentId) &&
+        incoming().id == existing().id &&
+        incoming().student_id == existing().student_id &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['note']);
+
+      allow delete: if isAdmin() && isValidId(paymentId);
+    }
+
+    // Treasury Entries (Manual Admin deposits & expenses)
+    match /treasury_entries/{entryId} {
+      allow get: if isValidId(entryId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(entryId) &&
+        isValidTreasuryEntry(incoming(), entryId) &&
+        incoming().recorded_by == request.auth.uid &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(entryId) &&
+        isValidTreasuryEntry(incoming(), entryId) &&
+        incoming().id == existing().id &&
+        incoming().recorded_by == existing().recorded_by &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['entry_type', 'title', 'amount', 'entry_date', 'note', 'updated_at']);
+
+      allow delete: if isAdmin() && isValidId(entryId);
+    }
+
+    // Recitation Requests (public create paired atomically with tracking_lookup; Admin manages)
+    match /recitation_requests/{requestId} {
+      allow get: if isValidId(requestId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(requestId) &&
+        isValidRecitationRequest(incoming(), requestId) &&
+        incoming().status == 'pending' &&
+        incoming().admin_note == '' &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time &&
+        getAfter(/databases/$(database)/documents/tracking_lookup/$(incoming().tracking_code)).data.request_id == requestId;
+
+      allow update: if isAdmin() &&
+        isValidId(requestId) &&
+        isValidRecitationRequest(incoming(), requestId) &&
+        incoming().id == existing().id &&
+        incoming().tracking_code == existing().tracking_code &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'admin_note', 'updated_at']);
+
+      allow delete: if isAdmin() && isValidId(requestId);
+    }
+
+    // Quranic Competitions (public read; Admin manages)
+    match /competitions/{competitionId} {
+      allow get: if isValidId(competitionId);
+      allow list: if true;
+
+      allow create: if isAdmin() &&
+        isValidId(competitionId) &&
+        isValidCompetition(incoming(), competitionId) &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(competitionId) &&
+        isValidCompetition(incoming(), competitionId) &&
+        incoming().id == existing().id &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'month', 'description', 'location', 'cover_image', 'note', 'boys_contact', 'girls_contact', 'registration_deadline', 'status', 'levels', 'updated_at']);
+
+      allow delete: if isAdmin() && isValidId(competitionId);
+    }
+
+    // Competition Registrations (public create on open competition paired atomically with tracking_lookup; Admin manages)
+    match /competition_registrations/{registrationId} {
+      allow get: if isValidId(registrationId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(registrationId) &&
+        isValidCompetitionRegistration(incoming(), registrationId) &&
+        incoming().status == 'accepted' &&
+        incoming().admin_note == '' &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time &&
+        exists(/databases/$(database)/documents/competitions/$(incoming().competition_id)) &&
+        get(/databases/$(database)/documents/competitions/$(incoming().competition_id)).data.status == 'open' &&
+        getAfter(/databases/$(database)/documents/tracking_lookup/$(incoming().tracking_code)).data.request_id == registrationId &&
+        getAfter(/databases/$(database)/documents/tracking_lookup/$(incoming().tracking_code)).data.status == 'accepted' &&
+        existsAfter(/databases/$(database)/documents/competition_reg_locks/$(registrationId));
+
+      allow update: if isAdmin() &&
+        isValidId(registrationId) &&
+        isValidCompetitionRegistration(incoming(), registrationId) &&
+        incoming().id == existing().id &&
+        incoming().competition_id == existing().competition_id &&
+        incoming().tracking_code == existing().tracking_code &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'admin_note', 'updated_at']);
+
+      allow delete: if isAdmin() && isValidId(registrationId);
+    }
+
+    // Anonymized Duplicate Registration Lock (get by deterministic hash ID only; zero PII; list forbidden)
+    match /competition_reg_locks/{lockId} {
+      allow get: if isValidId(lockId);
+      allow list: if false;
+
+      allow create: if isValidId(lockId) &&
+        isValidCompetitionRegLock(incoming(), lockId) &&
+        incoming().created_at == request.time &&
+        existsAfter(/databases/$(database)/documents/competition_registrations/$(lockId));
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(lockId);
+    }
+
+    // Isolated Tracking Lookup (get by exact code only; list strictly forbidden)
+    match /tracking_lookup/{trackingCode} {
+      allow get: if isValidTrackingCode(trackingCode);
+      allow list: if false;
+
+      allow create: if isValidTrackingCode(trackingCode) &&
+        isValidTrackingLookup(incoming(), trackingCode) &&
+        incoming().admin_note == '' &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time &&
+        (
+          (incoming().kind == 'recitation' &&
+            incoming().status == 'pending' &&
+            existsAfter(/databases/$(database)/documents/recitation_requests/$(incoming().request_id))) ||
+          (incoming().kind == 'competition' &&
+            incoming().status == 'accepted' &&
+            existsAfter(/databases/$(database)/documents/competition_registrations/$(incoming().request_id)))
+        );
+
+      allow update: if isAdmin() &&
+        isValidTrackingCode(trackingCode) &&
+        isValidTrackingLookup(incoming(), trackingCode) &&
+        incoming().id == existing().id &&
+        incoming().kind == existing().kind &&
+        incoming().request_id == existing().request_id &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'admin_note', 'updated_at']);
+
+      allow delete: if isAdmin() && isValidTrackingCode(trackingCode);
+    }
+
+    // Dar Settings (public get of general doc; Admin write)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'general';
+      allow list: if false;
+
+      allow create, update: if isAdmin() &&
+        isValidId(settingId) &&
+        settingId == 'general' &&
+        isValidSettings(incoming()) &&
+        incoming().updated_at == request.time;
+
+      allow delete: if false;
+    }
+  }
+}

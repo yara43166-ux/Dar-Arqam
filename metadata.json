@@ -1,0 +1,6 @@
+{
+  "name": "دار الأرقم لتحفيظ القرآن الكريم - لوحة التحكم",
+  "description": "لوحة التحكم الرئيسية لإدارة دار الأرقم لتحفيظ القرآن الكريم تحت إدارة الشيخ محمد فتحي",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

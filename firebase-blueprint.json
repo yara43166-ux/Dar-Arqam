@@ -1,0 +1,822 @@
+{
+  "entities": {
+    "SystemBootstrap": {
+      "title": "SystemBootstrap",
+      "description": "One-time initialization lock marking that the primary admin account has been provisioned.",
+      "type": "object",
+      "properties": {
+        "initialized_by": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the initial primary admin."
+        },
+        "initialized_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when initial admin setup completed."
+        }
+      },
+      "required": ["initialized_by", "initialized_at"]
+    },
+    "StudentCodeCounter": {
+      "title": "StudentCodeCounter",
+      "description": "Monotonic sequential student code counter (A1..A1000, B1..B1000, ...) updated transactionally and never decremented on student deletion.",
+      "type": "object",
+      "properties": {
+        "last_index": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000000
+        },
+        "last_student_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["last_index", "last_student_id", "updated_at"]
+    },
+    "User": {
+      "title": "User",
+      "description": "Staff and admin profile records (never stores passwords).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "full_name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9._\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "attendance_staff"]
+        },
+        "is_active": {
+          "type": "boolean"
+        },
+        "is_system_primary": {
+          "type": "boolean"
+        },
+        "approval_status": {
+          "type": "string",
+          "enum": ["approved", "pending", "rejected"]
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "full_name", "username", "role", "is_active", "is_system_primary", "created_at", "updated_at"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Dar Al-Arqam enrolled student with subscription type and monthly renewal tracking.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "subscription_type": {
+          "type": "string",
+          "enum": ["monthly", "per_session", "special_case"]
+        },
+        "monthly_start_date": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "monthly_renewal_date": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "monthly_status": {
+          "type": "string",
+          "enum": ["paid", "unpaid", "expired", "suspended"]
+        },
+        "is_active": {
+          "type": "boolean"
+        },
+        "student_code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20,
+          "pattern": "^([A-Z]{1,4}([1-9][0-9]{0,2}|1000)|STD-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4,5})$"
+        },
+        "enrollment_status": {
+          "type": "string",
+          "enum": ["pending", "active"]
+        },
+        "registration_source": {
+          "type": "string",
+          "enum": ["self", "admin"]
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "subscription_type", "is_active", "created_at", "updated_at"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily attendance and per-session payment record keyed deterministically by studentId_date.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "student_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "student_name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "subscription_type": {
+          "type": "string",
+          "enum": ["monthly", "per_session", "special_case"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["present", "absent", "not_recorded"]
+        },
+        "payment_status": {
+          "type": "string",
+          "enum": ["paid", "unpaid", "not_applicable"]
+        },
+        "recorded_by": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "student_id", "student_name", "date", "subscription_type", "status", "payment_status", "recorded_by", "created_at", "updated_at"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Payment transaction log for monthly subscriptions and per-session payments.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "student_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "student_name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "payment_type": {
+          "type": "string",
+          "enum": ["monthly", "per_session", "special_case"]
+        },
+        "period_or_session_date": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}(-\\d{2})?$"
+        },
+        "related_attendance_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "paid_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "recorded_by": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "amount": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "required": ["id", "student_id", "student_name", "payment_type", "period_or_session_date", "paid_at", "recorded_by", "note"]
+    },
+    "RecitationRequest": {
+      "title": "RecitationRequest",
+      "description": "Public or staff-submitted student recitation request with tracking code.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "student_name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "student_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "request_date": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "student_note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected"]
+        },
+        "admin_note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "tracking_code": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^DAR-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4,5}$"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "student_name", "request_date", "student_note", "status", "admin_note", "tracking_code", "created_at", "updated_at"]
+    },
+    "Competition": {
+      "title": "Competition",
+      "description": "Monthly Quranic competition with bounded levels, conditions, and boys/girls contact links.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "month": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "location": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "cover_image": {
+          "type": "string",
+          "maxLength": 600000
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "boys_contact": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "girls_contact": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "registration_deadline": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "closed", "ended"]
+        },
+        "levels": {
+          "type": "array",
+          "description": "Up to 10 levels, each containing id, name, memorization_scope, conditions."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "month", "description", "location", "cover_image", "note", "boys_contact", "girls_contact", "registration_deadline", "status", "levels", "created_at", "updated_at"]
+    },
+    "CompetitionRegistration": {
+      "title": "CompetitionRegistration",
+      "description": "Student competition registration keyed deterministically to block duplicate entries per competition.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "competition_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "competition_title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "level_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "level_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "student_name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "student_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "registered_at": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected"]
+        },
+        "admin_note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "tracking_code": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^DAR-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4,5}$"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "competition_id", "competition_title", "level_id", "level_name", "student_name", "registered_at", "status", "admin_note", "tracking_code", "created_at", "updated_at"]
+    },
+    "CompetitionRegLock": {
+      "title": "CompetitionRegLock",
+      "description": "Anonymized deterministic lock document preventing duplicate registrations per competition without exposing student PII.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "competition_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "competition_id", "created_at"]
+    },
+    "TrackingLookup": {
+      "title": "TrackingLookup",
+      "description": "Isolated single-document lookup table keyed by tracking code to prevent query enumeration.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^DAR-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4,5}$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["recitation", "competition"]
+        },
+        "request_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type_label": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "detail_label": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "student_name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "request_date": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected"]
+        },
+        "admin_note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "kind", "request_id", "type_label", "detail_label", "student_name", "request_date", "status", "admin_note", "created_at", "updated_at"]
+    },
+    "DarSettings": {
+      "title": "DarSettings",
+      "description": "Unified center branding, WhatsApp number, and student group links.",
+      "type": "object",
+      "properties": {
+        "dar_name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "logo_data_url": {
+          "type": "string",
+          "maxLength": 600000
+        },
+        "whatsapp_number": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 30
+        },
+        "phone_number_1": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "phone_number_2": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "phone_number_3": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "boys_group_url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "girls_group_url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "monthly_fee": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "session_fee": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "special_case_fee": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["dar_name", "whatsapp_number", "boys_group_url", "girls_group_url", "updated_at"]
+    },
+    "StudentPortalAccess": {
+      "title": "StudentPortalAccess",
+      "description": "Isolated student portal sign-in verification document keyed by student code.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20,
+          "pattern": "^([A-Z]{1,4}([1-9][0-9]{0,2}|1000)|STD-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4,5})$"
+        },
+        "student_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "student_name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "name_normalized": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "enrollment_status": {
+          "type": "string",
+          "enum": ["pending", "active"]
+        },
+        "is_active": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "student_id", "student_name", "name_normalized", "enrollment_status", "is_active", "created_at", "updated_at"]
+    },
+    "AttendanceAutoRun": {
+      "title": "AttendanceAutoRun",
+      "description": "Idempotent daily lock record ensuring end-of-day automatic absent marking executes once per Egypt (Africa/Cairo) calendar date.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "marked_absent_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "total_active_students": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "skipped_existing_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "triggered_by": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "timezone": {
+          "type": "string",
+          "enum": ["Africa/Cairo"]
+        },
+        "processed_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "date", "marked_absent_count", "total_active_students", "skipped_existing_count", "triggered_by", "timezone", "processed_at"]
+    },
+    "TreasuryEntry": {
+      "title": "TreasuryEntry",
+      "description": "Manual treasury income or expense ledger entry managed by the Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "entry_type": {
+          "type": "string",
+          "enum": ["income", "expense"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "amount": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 1000000
+        },
+        "entry_date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "recorded_by": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "entry_type", "title", "amount", "entry_date", "note", "recorded_by", "created_at", "updated_at"]
+    },
+    "StudentAttendanceSummary": {
+      "title": "StudentAttendanceSummary",
+      "description": "Isolated per-student attendance history map keyed by student code, containing only student identity and date->status ('present' | 'absent') pairs with zero payment or subscription details.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20,
+          "pattern": "^([A-Z]{1,4}([1-9][0-9]{0,2}|1000)|STD-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4,5})$"
+        },
+        "student_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "student_name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "records": {
+          "type": "object",
+          "description": "Map of YYYY-MM-DD date strings to 'present' or 'absent' status."
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "student_id", "student_name", "records", "updated_at"]
+    }
+  },
+  "firestore": {
+    "/system/{docId}": {
+      "schema": { "$ref": "#/entities/SystemBootstrap" },
+      "description": "System state documents: system/bootstrap (one-time admin lock) and system/student_code_counter (monotonic sequential student code counter)."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Staff and admin directory profiles."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Enrolled students and subscription state."
+    },
+    "/student_portal_access/{studentCode}": {
+      "schema": { "$ref": "#/entities/StudentPortalAccess" },
+      "description": "Isolated single-document student portal credential lookup keyed by student_code."
+    },
+    "/student_attendance/{studentCode}": {
+      "schema": { "$ref": "#/entities/StudentAttendanceSummary" },
+      "description": "Isolated single-document student attendance summary keyed by student_code (no payment or subscription details)."
+    },
+    "/attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Daily attendance and session payment records."
+    },
+    "/attendance_auto_runs/{dateId}": {
+      "schema": { "$ref": "#/entities/AttendanceAutoRun" },
+      "description": "Immutable daily lock preventing duplicate automatic end-of-day absent runs."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Financial payment records for monthly and per-session students."
+    },
+    "/treasury_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/TreasuryEntry" },
+      "description": "Manual treasury deposits and expenses managed by Admin."
+    },
+    "/recitation_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/RecitationRequest" },
+      "description": "Student recitation requests."
+    },
+    "/competitions/{competitionId}": {
+      "schema": { "$ref": "#/entities/Competition" },
+      "description": "Monthly Quranic competitions."
+    },
+    "/competition_registrations/{registrationId}": {
+      "schema": { "$ref": "#/entities/CompetitionRegistration" },
+      "description": "Student registrations in Quranic competitions."
+    },
+    "/competition_reg_locks/{lockId}": {
+      "schema": { "$ref": "#/entities/CompetitionRegLock" },
+      "description": "Anonymized duplicate registration check locks."
+    },
+    "/tracking_lookup/{trackingCode}": {
+      "schema": { "$ref": "#/entities/TrackingLookup" },
+      "description": "Public single-document lookup table by random tracking code."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/DarSettings" },
+      "description": "Unified center settings (settings/general)."
+    }
+  }
+}

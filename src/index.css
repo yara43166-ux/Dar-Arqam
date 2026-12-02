@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Cairo", "Tajawal", system-ui, -apple-system, sans-serif;
+  --color-brand-green: #07552F;
+  --color-brand-green-dark: #053E22;
+  --color-brand-gold: #C69A42;
+  --color-brand-gold-deep: #967023;
+  --color-brand-cream: #FAF2DF;
+  --color-brand-cream-soft: #FCF8EE;
+}
+
+@layer base {
+  html {
+    direction: rtl;
+    font-family: "Cairo", "Tajawal", system-ui, sans-serif;
+    background-color: #FAF2DF;
+    color: #16241B;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    background-color: #FAF2DF;
+    color: #16241B;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
